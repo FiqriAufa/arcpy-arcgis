@@ -1,0 +1,110 @@
+import arcpy
+from datetime import datetime
+
+# =====================================================
+# INPUT PATH
+# =====================================================
+app_fc = r"C:\Users\Asus\Downloads\data dill desember all ulp.gdb\APP"
+table_fc = r"C:\Users\Asus\Downloads\data dill desember all ulp.gdb\dillup3kita"
+
+verif_field = "VERIFIKASI"   # dipakai untuk skip IDPEL not found
+
+FIELD_MAP = {
+    "IDPELANGGAN": "IDPEL",
+    "DAYA": "DAYA",
+    "JENISPELANGGAN": "JENISLAYANAN",
+    "MERKKWHMETER": "MERK_METER_KWH",
+    "NOKWHMETER": "NOMOR_METER_KWH",
+    "TAHUNBUAT": "TAHUN_BUAT_METER_KWH",
+    "TARIF": "TARIF",
+    "ASSETTYPE": "UNITUP"
+}
+
+# =====================================================
+# LOAD TABLE INTO LOOKUP
+# =====================================================
+table_fields = ["IDPEL"] + list(FIELD_MAP.values())
+lookup = {}
+
+with arcpy.da.SearchCursor(table_fc, table_fields) as cursor:
+    for row in cursor:
+        idpel = row[0]
+        if idpel is None:
+            continue
+        lookup[idpel] = dict(zip(table_fields[1:], row[1:]))
+
+print(f"Lookup loaded: {len(lookup)} IDPEL")
+
+# =====================================================
+# UPDATE APP (CONDITIONAL)
+# =====================================================
+app_fields = list(FIELD_MAP.keys()) + [verif_field]
+
+total_rows = 0
+updated_rows = 0
+skipped_no_idpel = 0
+field_update_counter = {f: 0 for f in FIELD_MAP if f != "IDPELANGGAN"}
+
+with arcpy.da.UpdateCursor(app_fc, app_fields) as cursor:
+    for row in cursor:
+        total_rows += 1
+
+        idpel = row[app_fields.index("IDPELANGGAN")]
+
+        # ----------------------------------------------
+        # RULE: IDPELANGGAN TIDAK DITEMUKAN -> NO UPDATE
+        # ----------------------------------------------
+        if idpel not in lookup:
+            skipped_no_idpel += 1
+            continue
+
+        row_updated = False
+
+        # ----------------------------------------------
+        # CONDITIONAL UPDATE PER FIELD
+        # ----------------------------------------------
+        for app_f, tbl_f in FIELD_MAP.items():
+            if app_f == "IDPELANGGAN":
+                continue
+
+            app_idx = app_fields.index(app_f)
+            app_val = row[app_idx]
+            tbl_val = lookup[idpel].get(tbl_f)
+
+            # skip jika nilai table kosong
+            if tbl_val is None or (isinstance(tbl_val, str) and str(tbl_val).strip() == ""):
+                continue
+
+            # kondisi APP boleh di-update
+            is_empty = False
+
+            if app_val is None:
+                is_empty = True
+            elif isinstance(app_val, str) and app_val.strip() == "":
+                is_empty = True
+            elif isinstance(app_val, (int, float)) and app_val == 0:
+                is_empty = True
+
+            if is_empty:
+                row[app_idx] = tbl_val
+                row_updated = True
+                field_update_counter[app_f] += 1
+
+        if row_updated:
+            cursor.updateRow(row)
+            updated_rows += 1
+
+# =====================================================
+# REPORT
+# =====================================================
+print("\n========== UPDATE SUMMARY ==========")
+print(f"Total records diproses      : {total_rows}")
+print(f"Record di-update            : {updated_rows}")
+print(f"Skip (IDPEL tidak ditemukan): {skipped_no_idpel}")
+
+print("\nField yang TERISI:")
+for f, cnt in field_update_counter.items():
+    print(f" - {f:<20} : {cnt}")
+
+print("===================================")
+print("SELESAI – CONDITIONAL UPDATE BERHASIL")
