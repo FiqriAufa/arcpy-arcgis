@@ -1,0 +1,113 @@
+import arcpy
+
+# =====================================================
+# INPUT PATH
+# =====================================================
+app_fc = r"C:\Users\Asus\Downloads\data dill desember all ulp.gdb\APP"
+table_fc = r"C:\Users\Asus\Downloads\data dill desember all ulp.gdb\dillup3kita"
+
+verif_field = "VERIFIKASI"
+
+FIELD_MAP = {
+    "IDPELANGGAN": "IDPEL",
+    "DAYA": "DAYA",
+    "JENISPELANGGAN": "JENISLAYANAN",
+    "MERKKWHMETER": "MERK_METER_KWH",
+    "NOKWHMETER": "NOMOR_METER_KWH",
+    "TAHUNBUAT": "TAHUN_BUAT_METER_KWH",
+    "TARIF": "TARIF",
+    "ASSETTYPE": "UNITUP"
+}
+
+# =====================================================
+# ADD FIELD VERIFIKASI (IF NOT EXISTS)
+# =====================================================
+existing_fields = [f.name for f in arcpy.ListFields(app_fc)]
+
+if verif_field not in existing_fields:
+    arcpy.management.AddField(
+        app_fc,
+        verif_field,
+        "TEXT",
+        field_length=255
+    )
+    print("Field VERIFIKASI ditambahkan")
+
+# =====================================================
+# LOAD TABLE INTO DICTIONARY (LOOKUP)
+# =====================================================
+table_fields = ["IDPEL"] + list(FIELD_MAP.values())
+lookup = {}
+
+with arcpy.da.SearchCursor(table_fc, table_fields) as cursor:
+    for row in cursor:
+        idpel = row[0]
+        if idpel is None:
+            continue
+
+        lookup[idpel] = dict(zip(table_fields[1:], row[1:]))
+
+print(f"Lookup table loaded: {len(lookup)} rows")
+
+# =====================================================
+# UPDATE APP + VERIFIKASI (OPSI C)
+# =====================================================
+app_fields = list(FIELD_MAP.keys()) + [verif_field]
+
+with arcpy.da.UpdateCursor(app_fc, app_fields) as cursor:
+    for row in cursor:
+
+        # -------------------------------------------------
+        # OVERWRITE / RESET VERIFIKASI
+        # -------------------------------------------------
+        row[-1] = None
+
+        idpel = row[app_fields.index("IDPELANGGAN")]
+
+        # =================================================
+        # OPSI C: IDPELANGGAN TIDAK DITEMUKAN
+        # =================================================
+        if idpel not in lookup:
+            row[-1] = "IDPELANGGAN TIDAK DITEMUKAN"
+            cursor.updateRow(row)
+            continue   # ⬅️ STOP, JANGAN CEK FIELD LAIN
+
+        # =================================================
+        # CEK FIELD LAIN (HANYA JIKA IDPEL ADA)
+        # =================================================
+        issues = []
+
+        for app_f, tbl_f in FIELD_MAP.items():
+            app_val = row[app_fields.index(app_f)]
+            tbl_val = lookup[idpel].get(tbl_f)
+
+            # kosong di APP
+            if app_val is None or (isinstance(app_val, str) and app_val.strip() == ""):
+                issues.append(app_f)
+                continue
+
+            # kosong di TABLE
+            if tbl_val is None or (isinstance(tbl_val, str) and str(tbl_val).strip() == ""):
+                issues.append(app_f)
+                continue
+
+            # numeric compare
+            if isinstance(app_val, (int, float)) and isinstance(tbl_val, (int, float)):
+                if app_val != tbl_val:
+                    issues.append(app_f)
+            else:
+                # string / mixed compare
+                if str(app_val).strip() != str(tbl_val).strip():
+                    issues.append(app_f)
+
+        # =================================================
+        # WRITE VERIFIKASI
+        # =================================================
+        if issues:
+            row[-1] = ",".join(sorted(set(issues)))
+        else:
+            row[-1] = None
+
+        cursor.updateRow(row)
+
+print("SELESAI – OPSI C FINAL (sinkron & konsisten)")
