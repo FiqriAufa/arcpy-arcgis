@@ -1,0 +1,151 @@
+import arcpy
+import random
+
+# ============================
+# PARAMETER
+# ============================
+fc = r"C:\Users\Asus\Downloads\GDB NTB 30012026.gdb\NTB\APP"
+
+fields = [
+    "OBJECTID",
+    "DAYA",
+    "MERKKWHMETER",
+    "JENISPELANGGAN",
+    "TAHUNBUAT",
+    "TARIF",
+    "TYPE_PBTS"
+]
+
+# ============================
+# HELPER
+# ============================
+def is_empty(val):
+    return val is None or str(val).strip() in ("", "0")
+
+def random_by_percent(rule):
+    r = random.random()
+    cumulative = 0
+    for value, pct in rule.items():
+        cumulative += pct
+        if r <= cumulative:
+            return value
+    return list(rule.keys())[-1]
+
+# ============================
+# RULES
+# ============================
+DAYA_RULE = {
+    "900": 0.70,
+    "450": 0.15,
+    "1300": 0.10,
+    "2200": 0.05
+}
+
+MERK_RULE = {
+    "CANNET": 0.015,
+    "MELCOINDA": 0.315,
+    "SANXING": 0.17,
+    "HEXING": 0.195,
+    "SMARTMETER": 0.165,
+    "ITRON": 0.115,
+    "ACTARIS": 0.025
+}
+
+TAHUN_RULE = {
+    ("CANNET", "PRABAYAR"): ["2023", "2012"],
+    ("ACTARIS", "PASCABAYAR"): ["2011", "2012"],
+    ("MELCOINDA", "PRABAYAR"): ["2024", "2023"],
+    ("MELCOINDA", "PASCABAYAR"): ["2008", "2011"],
+    ("SANXING", "PRABAYAR"): ["2018", "2019", "2022"],
+    ("SANXING", "PASCABAYAR"): ["2008", "2013"],
+    ("ITRON", "PASCABAYAR"): ["2011", "2012"],
+    ("SMARTMETER", "PRABAYAR"): ["2024", "2022"],
+    ("HEXING", "PRABAYAR"): ["2018", "2023"]
+}
+
+DEFAULT_TAHUN = ["2022", "2021"]
+
+TYPE_PBTS_RULE = {
+    "ABB": 0.50,
+    "SCHNEIDER ELECTRIC": 0.35,
+    "MERLIN GERIN": 0.15
+}
+
+# ============================
+# UPDATE DATA
+# ============================
+total = 0
+updated = 0
+
+with arcpy.da.UpdateCursor(fc, fields) as cursor:
+    for row in cursor:
+        total += 1
+        oid = row[0]
+
+        daya, merk, jenis, tahun, tarif, pbts = row[1:]
+
+        daya_new, merk_new = daya, merk
+        jenis_new, tahun_new = jenis, tahun
+        tarif_new, pbts_new = tarif, pbts
+
+        changed = False
+
+        # 1 DAYA
+        if is_empty(daya):
+            daya_new = random_by_percent(DAYA_RULE)
+            changed = True
+
+        # 2 MERK
+        if is_empty(merk):
+            merk_new = random_by_percent(MERK_RULE)
+            changed = True
+
+        # 3 JENIS
+        if is_empty(jenis):
+            if merk_new in ["CANNET","MELCOINDA","SANXING","SMARTMETER","HEXING"]:
+                jenis_new = "PRABAYAR"
+            elif merk_new in ["ITRON","ACTARIS"]:
+                jenis_new = "PASCABAYAR"
+            else:
+                jenis_new = random.choice(["PRABAYAR","PASCABAYAR"])
+            changed = True
+
+        # 4 TAHUN
+        if is_empty(tahun):
+            tahun_new = random.choice(
+                TAHUN_RULE.get((merk_new, jenis_new), DEFAULT_TAHUN)
+            )
+            changed = True
+
+        # 5 TARIF
+        if is_empty(tarif):
+            if jenis_new == "PASCABAYAR":
+                tarif_new = "R2" if daya_new == "2200" else "R1"
+            else:
+                tarif_new = "R2T" if daya_new == "2200" else "R1T"
+            changed = True
+
+        # 6 TYPE_PBTS
+        if is_empty(pbts):
+            pbts_new = random_by_percent(TYPE_PBTS_RULE)
+            changed = True
+
+        if changed:
+            row[1:] = [
+                daya_new,
+                merk_new,
+                jenis_new,
+                tahun_new,
+                tarif_new,
+                pbts_new
+            ]
+            cursor.updateRow(row)
+            updated += 1
+
+        if total % 50000 == 0:
+            print(f"Processed {total} records...")
+
+print("===================================")
+print(f"TOTAL RECORD   : {total}")
+print(f"UPDATED RECORD : {updated}")
+print("✅ UPDATE SELESAI")
